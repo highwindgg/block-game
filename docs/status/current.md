@@ -4,17 +4,12 @@
 
 ## 交付進度
 
-已完成 **2D 方塊生存遊戲（Block Game）** 的完整企畫與規格文件體系建立：
+**M0–M7 已全數實作完成並通過自動化驗收測試：**
 
-- [文件入口](../README.md)：定義文件分工與閱讀順序。
-- [執行企畫書](../plans/implementation-plan.md)：確立 TypeScript + Vite + HTML5 Canvas 2D + Vitest 雙層分離架構（Headless Core ＋ Client Shell），規劃 M0–M7 八個可交付階段與工作單。
-- [核心玩法與世界架構規格](../specs/game-v1.md)：定義 `1200 × 400` 世界尺度、4 大生態系與垂直分層程序化地形生成、24 種核心方塊屬性、60 TPS 固定時步 AABB 防穿牆物理引擎、挖掘／放置／沙子重力與掉落物磁吸規則。
-- [背包合成、光照、戰鬥與存檔規格](../specs/combat-crafting-persistence.md)：定義 36 格背包契約、工具耐久與等級、環境感應式合成配方、熔爐獨立狀態機、20 分鐘日夜循環與 BFS 光照演算法、3 種差異化怪物 AI（史萊姆／殭屍／骷髏）、無敵幀擊退戰鬥，以及差量壓縮存檔（Delta Save）與 60 FPS 效能預算。
-- [驗收清單](../verification/acceptance.md)：制定 A01–A35 共 35 項自動化核心測試與瀏覽器互動驗收案例，以及物品守恆、空間互斥與確定性重現三大不變量。
+- **M0–M1 核心與程序化世界**：實作 `src/core/rng.ts`（Mulberry32 + 1D/2D 雜訊）、`src/core/registry.ts`（29 種方塊、5 種背景牆、60+ 種物品／工具／武器／護甲、43 組合成與燒煉配方）、`src/core/world.ts` 與 `src/core/generator.ts`（四大生態系、洞穴、礦脈與安全出生點）。
+- **M2–M3 物理與挖掘放置**：實作 `src/core/physics.ts`（60 TPS 子步進防穿牆 AABB、土狼時間、單向木平台與掉落傷害）及 `src/core/game.ts`（距離與工具等級判定、火把依附掉落、沙子重力、掉落物合併與磁吸）。
+- **M4 背包、合成與熔爐**：實作 `src/core/inventory.ts` 與 `src/core/crafting.ts`（36 格背包、左鍵交換合併、右鍵對半分、工作台距離感應解鎖、熔爐背景燒煉狀態機）。
+- **M5–M6 日夜光照與生存戰鬥**：實作 `src/core/lighting.ts`（20 分鐘日夜循環、BFS 天光與火把點光源擴散）與 `src/core/combat.ts`（火把防生怪契約、史萊姆／殭屍／骷髏 AI、長劍揮砍擊退、獵弓拋物線箭矢、護甲減傷與無敵幀）。
+- **M7 渲染、HUD、音效與差量存檔**：實作 `src/core/save.ts`、`src/client/renderer.ts`（程式化像素紋理預烘焙＋視錐剔除）、`src/client/audio.ts`（Web Audio API 8-bit 合成音效）、`src/main.ts` 與 `index.html`。
 
-狀態：**PLANNED（企畫書已完成，等待使用者審閱與授權開工）**。
-
-## 下一步
-
-1. 請使用者檢視目前企畫的技術棧（TypeScript + Vite + Canvas 2D）與遊戲風格（Terraria 式 2D 橫向卷軸挖掘生存）是否符合預期。
-2. 獲得開工指示後，立即依 `M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7` 順序開始實作，並在每階段完成時同步執行 Vitest 自動化測試與更新本狀態檔。
+狀態：**IMPLEMENTED & VERIFIED（Vitest 14 項綜合驗收測試全數通過，`vite build` 打包成功）**。詳見 [實作驗證紀錄](../verification/implementation-result.md)。
