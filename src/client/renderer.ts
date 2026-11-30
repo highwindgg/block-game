@@ -176,16 +176,32 @@ export class GameRenderer {
       Math.ceil((this.cameraY + height) / TILE_PIXEL_SIZE)
     );
 
-    // 3. Draw Visible Tiles (Walls -> Foreground -> Lighting Shadow Overlay)
+    // 3. Draw Visible Tiles (Walls -> Foreground -> Lighting Shadow Overlay + Player Ambient Aura)
+    const pCenterX = sim.player.body.x;
+    const pCenterY = sim.player.body.y - sim.player.body.height * 0.5;
+    const heldItem = ITEMS[sim.player.inventory.getSelectedSlot().itemId];
+    const holdingTorch = heldItem?.placeBlockId === BLOCK_IDS.TORCH;
+    const auraRadius = holdingTorch ? 11.5 : 5.5;
+    const auraPeakLight = holdingTorch ? 14 : 9;
+
     for (let y = startRow; y <= endRow; y++) {
       const screenY = Math.floor(y * TILE_PIXEL_SIZE - this.cameraY);
       for (let x = startCol; x <= endCol; x++) {
         const screenX = Math.floor(x * TILE_PIXEL_SIZE - this.cameraX);
         const wallId = sim.world.getWall(x, y);
         const blockId = sim.world.getBlock(x, y);
-        const light = sim.world.getLight(x, y);
+        let light = sim.world.getLight(x, y);
 
-        if (light === 0 && (wallId !== WALL_IDS.NONE || blockId !== BLOCK_IDS.AIR)) {
+        // Player personal visibility aura so nearby blocks are always visible even deep underground
+        const distToPlayer = Math.hypot(x + 0.5 - pCenterX, y + 0.5 - pCenterY);
+        if (distToPlayer < auraRadius) {
+          const auraLight = Math.round(auraPeakLight * (1 - distToPlayer / auraRadius));
+          if (auraLight > light) {
+            light = auraLight;
+          }
+        }
+
+        if (light <= 0 && (wallId !== WALL_IDS.NONE || blockId !== BLOCK_IDS.AIR)) {
           ctx.fillStyle = '#050608';
           ctx.fillRect(screenX, screenY, TILE_PIXEL_SIZE, TILE_PIXEL_SIZE);
           continue;
@@ -207,7 +223,7 @@ export class GameRenderer {
 
         // Apply lighting darkness overlay
         if (light < 15 && (wallId !== WALL_IDS.NONE || blockId !== BLOCK_IDS.AIR || y > sim.info.surfaceHeights[x])) {
-          const alpha = Math.min(0.94, ((15 - light) / 15) * 0.92);
+          const alpha = Math.min(0.92, ((15 - light) / 15) * 0.9);
           ctx.fillStyle = `rgba(4, 6, 12, ${alpha.toFixed(2)})`;
           ctx.fillRect(screenX, screenY, TILE_PIXEL_SIZE, TILE_PIXEL_SIZE);
         }

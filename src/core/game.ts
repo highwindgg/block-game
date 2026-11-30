@@ -74,6 +74,8 @@ export class GameSimulation {
   private healTickTimer = 0;
   private starveTickTimer = 0;
   private lastSkyLight = -1;
+  private lastLightCenterX = -9999;
+  private lastLightCenterY = -9999;
 
   constructor(
     seed: number | string = 20261201,
@@ -123,9 +125,11 @@ export class GameSimulation {
     this.player.statusTimer = duration;
   }
 
-  public updateLocalLighting(cx: number, cy: number, radius = 28): void {
+  public updateLocalLighting(cx: number, cy: number, radius = 36): void {
     const skyLight = LightingEngine.getGlobalSkyLight(this.worldTime);
     this.lastSkyLight = skyLight;
+    this.lastLightCenterX = Math.floor(cx);
+    this.lastLightCenterY = Math.floor(cy);
     LightingEngine.updateRegion(
       this.world,
       cx - radius,
@@ -216,14 +220,16 @@ export class GameSimulation {
       this.stepGravityBlocksAroundPlayer();
     }
 
-    // 6. Refresh Lighting if skylight changed
+    // 6. Refresh Lighting if skylight changed or player moved >= 6 tiles from last lighting center
     const currentSky = LightingEngine.getGlobalSkyLight(this.worldTime);
-    if (currentSky !== this.lastSkyLight) {
-      this.updateLocalLighting(
-        Math.floor(this.player.body.x),
-        Math.floor(this.player.body.y),
-        34
-      );
+    const curPx = Math.floor(this.player.body.x);
+    const curPy = Math.floor(this.player.body.y);
+    if (
+      currentSky !== this.lastSkyLight ||
+      Math.abs(curPx - this.lastLightCenterX) >= 6 ||
+      Math.abs(curPy - this.lastLightCenterY) >= 6
+    ) {
+      this.updateLocalLighting(curPx, curPy, 42);
     }
 
     // 7. Item Drops physics, merging & magnet pickup
