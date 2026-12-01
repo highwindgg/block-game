@@ -3,6 +3,8 @@ import { InventorySlot, TileEntityData } from './types';
 
 export const SAVE_VERSION = 1;
 
+export type GameMode = 'survival' | 'creative';
+
 export interface SerializedSaveData {
   version: number;
   seed: number;
@@ -15,6 +17,8 @@ export interface SerializedSaveData {
     vy: number;
     hp: number;
     hunger: number;
+    gameMode?: GameMode;
+    flying?: boolean;
     spawnPoint: { x: number; y: number };
     bedPoint: { x: number; y: number } | null;
     selectedHotbarIndex: number;
@@ -88,6 +92,13 @@ export class SaveService {
       player.hunger > 100
     ) {
       return { valid: false, error: 'Invalid player HP or hunger values' };
+    }
+    if (
+      player.gameMode !== undefined &&
+      player.gameMode !== 'survival' &&
+      player.gameMode !== 'creative'
+    ) {
+      return { valid: false, error: 'Invalid player gameMode' };
     }
 
     if (!Array.isArray(player.slots) || player.slots.length !== 36) {

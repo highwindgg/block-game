@@ -501,4 +501,107 @@ describe('Block Game v1 Acceptance Suite (A01 - A29)', () => {
     expect(sim2.loadSave(JSON.stringify({ version: 999 })).ok).toBe(false);
     expect(sim2.player.hp).toBe(77); // State intact
   });
+
+  it('A36 & A37: Creative Mode toggle, invulnerability, and free-flight physics', () => {
+    const sim = new GameSimulation(60606, 160, 200);
+    sim.player.hp = 45;
+    sim.player.hunger = 30;
+
+    // Switch to Creative Mode -> refills HP/hunger to 100 and enables flight
+    expect(sim.toggleGameMode()).toBe('creative');
+    expect(sim.isCreative()).toBe(true);
+    expect(sim.player.flying).toBe(true);
+    expect(sim.player.hp).toBe(100);
+    expect(sim.player.hunger).toBe(100);
+
+    // Invulnerable to direct damage
+    expect(sim.damagePlayer(99, 1, '測試傷害')).toBe(false);
+    expect(sim.player.hp).toBe(100);
+
+    // Fly upward for 30 ticks with zero gravity pull
+    const startY = sim.player.body.y;
+    for (let i = 0; i < 30; i++) {
+      sim.tick(1 / 60, {
+        moveLeft: false,
+        moveRight: false,
+        jumpPressed: false,
+        jumpHeld: true,
+        dropDown: false,
+        flyUp: true,
+        flyDown: false,
+      });
+    }
+    expect(sim.player.body.y).toBeLessThan(startY - 3);
+
+    // Release all keys -> hovers in mid-air without falling back down
+    const hoverY = sim.player.body.y;
+    for (let i = 0; i < 30; i++) {
+      sim.tick(1 / 60, {
+        moveLeft: false,
+        moveRight: false,
+        jumpPressed: false,
+        jumpHeld: false,
+        dropDown: false,
+        flyUp: false,
+        flyDown: false,
+      });
+    }
+    expect(Math.abs(sim.player.body.y - hoverY)).toBeLessThan(1.0);
+
+    // Switch back to Survival -> disables flight and resets peakY safely
+    expect(sim.toggleGameMode()).toBe('survival');
+    expect(sim.player.flying).toBe(false);
+    expect(sim.player.body.peakY).toBe(sim.player.body.y);
+  });
+
+  it('A38 & A39: Creative extended reach, instant break, infinite placement/arrows, catalog give, and save round-trip', () => {
+    const sim = new GameSimulation(70707, 160, 200);
+    sim.setGameMode('creative');
+
+    const px = Math.floor(sim.player.body.x);
+    const py = Math.floor(sim.player.body.y);
+
+    // Place Diamond Ore 11 tiles away (beyond 5-tile survival range, inside 14-tile creative range)
+    const farX = px + 11;
+    const farY = py - 5;
+    sim.world.setBlock(farX, farY, BLOCK_IDS.DIAMOND_ORE);
+
+    // Empty hand instant-breaks Diamond Ore at 11 tiles distance in 0.05s without tool durability loss
+    sim.player.inventory.selectedHotbarIndex = 8; // Empty slot
+    expect(sim.mineTile(farX, farY, 0.05)).toBe(true);
+    expect(sim.world.getBlock(farX, farY)).toBe(BLOCK_IDS.AIR);
+
+    // Give 1 Glass block from Creative Catalog and place mid-air (no anchor) multiple times without consuming
+    sim.giveCreativeItem(ITEM_IDS.GLASS, 1);
+    const glassSlotIdx = sim.player.inventory.slots.findIndex((s) => s.itemId === ITEM_IDS.GLASS);
+    expect(glassSlotIdx).toBeGreaterThanOrEqual(0);
+    sim.player.inventory.selectedHotbarIndex = glassSlotIdx;
+
+    // Clear mid-air area so there are zero adjacent blocks or walls
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        sim.world.setBlock(px + 6 + dx, py - 8 + dy, BLOCK_IDS.AIR);
+        sim.world.setWall(px + 6 + dx, py - 8 + dy, WALL_IDS.NONE);
+      }
+    }
+    expect(sim.interactOrPlace(px + 6, py - 8)).toBe(true);
+    expect(sim.world.getBlock(px + 6, py - 8)).toBe(BLOCK_IDS.GLASS);
+    // Count remains 1 (infinite placement)
+    expect(sim.player.inventory.slots[glassSlotIdx].count).toBe(1);
+
+    // Hunting Bow fires arrows in Creative Mode even with 0 arrows in inventory
+    sim.giveCreativeItem(ITEM_IDS.HUNTING_BOW, 1);
+    const bowIdx = sim.player.inventory.slots.findIndex((s) => s.itemId === ITEM_IDS.HUNTING_BOW);
+    sim.player.inventory.selectedHotbarIndex = bowIdx;
+    expect(sim.player.inventory.countItem(ITEM_IDS.ARROW)).toBe(0);
+    expect(sim.performAttack(px + 10, py - 2)).toBe(1);
+    expect(sim.projectiles.length).toBe(1);
+
+    // Save & Load preserves gameMode='creative' and flying=true
+    const saved = sim.serializeSave();
+    const simLoaded = new GameSimulation(12345, 160, 200);
+    expect(simLoaded.loadSave(saved).ok).toBe(true);
+    expect(simLoaded.isCreative()).toBe(true);
+    expect(simLoaded.player.flying).toBe(true);
+  });
 });

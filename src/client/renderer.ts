@@ -181,8 +181,9 @@ export class GameRenderer {
     const pCenterY = sim.player.body.y - sim.player.body.height * 0.5;
     const heldItem = ITEMS[sim.player.inventory.getSelectedSlot().itemId];
     const holdingTorch = heldItem?.placeBlockId === BLOCK_IDS.TORCH;
-    const auraRadius = holdingTorch ? 11.5 : 5.5;
-    const auraPeakLight = holdingTorch ? 14 : 9;
+    const isCreative = sim.isCreative();
+    const auraRadius = isCreative ? 16.0 : holdingTorch ? 11.5 : 5.5;
+    const auraPeakLight = isCreative ? 14 : holdingTorch ? 14 : 9;
 
     for (let y = startRow; y <= endRow; y++) {
       const screenY = Math.floor(y * TILE_PIXEL_SIZE - this.cameraY);

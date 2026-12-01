@@ -20,6 +20,10 @@ export interface PhysicsInput {
   jumpPressed: boolean;     // Edge trigger or buffered press
   jumpHeld: boolean;        // Held down for variable jump height
   dropDown: boolean;        // S + Space to drop through one-way platforms
+  flying?: boolean;         // Creative free-flight mode (no gravity)
+  flyUp?: boolean;          // Ascend in flight mode
+  flyDown?: boolean;        // Descend in flight mode
+  flySprint?: boolean;      // Boost flight speed
 }
 
 export interface PhysicsStepResult {
@@ -33,6 +37,7 @@ export const GRAVITY = 28.0;
 export const TERMINAL_VELOCITY = 24.0;
 export const JUMP_VELOCITY = -10.8;
 export const MOVE_SPEED = 6.5;
+export const FLY_SPEED = 12.0;
 export const COYOTE_TIME = 0.1;     // 6 ticks at 60 TPS
 export const JUMP_BUFFER_TIME = 0.1;
 export const SAFE_FALL_DISTANCE = 7.0;
@@ -99,6 +104,10 @@ export class PhysicsEngine {
     input: PhysicsInput,
     dt: number
   ): PhysicsStepResult {
+    if (input.flying) {
+      return PhysicsEngine.stepFlyingBody(world, body, input, dt);
+    }
+
     const wasOnGround = body.onGround;
 
     // 1. Timers
@@ -217,6 +226,88 @@ export class PhysicsEngine {
       landed: landedThisTick,
       fallDistance,
       fallDamage,
+      hitWallX,
+    };
+  }
+
+  private static stepFlyingBody(
+    world: WorldGrid,
+    body: PhysicsBody,
+    input: PhysicsInput,
+    dt: number
+  ): PhysicsStepResult {
+    body.coyoteTimer = 0;
+    body.jumpBufferTimer = 0;
+    // Allow descending smoothly through one-way platforms when holding flyDown
+    body.dropThroughTimer = input.flyDown ? 0.2 : 0;
+
+    const maxSpeed = FLY_SPEED * (input.flySprint ? 1.75 : 1.0);
+    const dirX = (input.moveRight ? 1 : 0) - (input.moveLeft ? 1 : 0);
+    const ascend = input.flyUp !== undefined ? input.flyUp : input.jumpHeld;
+    const dirY = (input.flyDown ? 1 : 0) - (ascend ? 1 : 0);
+
+    const targetVx = dirX * maxSpeed;
+    const targetVy = dirY * maxSpeed;
+    const accel = 90.0;
+
+    if (body.vx < targetVx) body.vx = Math.min(targetVx, body.vx + accel * dt);
+    else if (body.vx > targetVx) body.vx = Math.max(targetVx, body.vx - accel * dt);
+
+    if (body.vy < targetVy) body.vy = Math.min(targetVy, body.vy + accel * dt);
+    else if (body.vy > targetVy) body.vy = Math.max(targetVy, body.vy - accel * dt);
+
+    const totalDx = body.vx * dt;
+    const totalDy = body.vy * dt;
+    const maxDelta = Math.max(Math.abs(totalDx), Math.abs(totalDy));
+    const steps = Math.max(1, Math.ceil(maxDelta / 0.2));
+    const stepDx = totalDx / steps;
+    const stepDy = totalDy / steps;
+
+    let hitWallX = false;
+    body.onGround = false;
+
+    for (let s = 0; s < steps; s++) {
+      if (stepDx !== 0) {
+        body.x += stepDx;
+        if (PhysicsEngine.resolveX(world, body, stepDx)) {
+          hitWallX = true;
+          body.vx = 0;
+        }
+      }
+      if (stepDy !== 0) {
+        const prevBottom = body.y;
+        body.y += stepDy;
+        const hitY = PhysicsEngine.resolveY(world, body, stepDy, prevBottom);
+        if (hitY === 'floor') {
+          body.onGround = true;
+          body.vy = 0;
+        } else if (hitY === 'ceiling') {
+          body.vy = 0;
+        }
+      }
+    }
+
+    const halfW = body.width * 0.5;
+    if (body.x < halfW) {
+      body.x = halfW;
+      body.vx = 0;
+    } else if (body.x > world.width - halfW) {
+      body.x = world.width - halfW;
+      body.vx = 0;
+    }
+    if (body.y < body.height) {
+      body.y = body.height;
+      body.vy = 0;
+    } else if (body.y > world.height - 1) {
+      body.y = world.height - 1;
+      body.vy = 0;
+    }
+
+    body.peakY = body.y;
+    return {
+      landed: false,
+      fallDistance: 0,
+      fallDamage: 0,
       hitWallX,
     };
   }

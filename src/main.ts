@@ -19,11 +19,13 @@ class BlockGameApp {
   private readonly keys: Set<string> = new Set();
   private jumpJustPressed = false;
   private mouseLeftDown = false;
+  private mouseRightDown = false;
   private mouseRightJustPressed = false;
   private mouseScreenX = 0;
   private mouseScreenY = 0;
   private inventoryOpen = false;
   private cursorSlot: InventorySlot = { itemId: 0, count: 0 };
+  private creativeTab: 'all' | 'blocks' | 'tools' | 'gear' | 'craft' = 'all';
 
   private lastTimestamp = 0;
   private accumulator = 0;
@@ -51,6 +53,7 @@ class BlockGameApp {
 
     this.bindInputEvents();
     this.bindHudButtons();
+    this.updateModeButtonsDOM();
     this.renderHotbarDOM();
     this.updateTopHudDOM();
 
@@ -79,6 +82,19 @@ class BlockGameApp {
       }
       if (code === 'Escape' && this.inventoryOpen) {
         this.toggleInventoryModal(false);
+        return;
+      }
+      if (code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
+        this.sim.toggleGameMode();
+        this.updateModeButtonsDOM();
+        this.updateTopHudDOM();
+        if (this.inventoryOpen) this.renderInventoryModalDOM();
+        return;
+      }
+      if (code === 'KeyF' && !this.inventoryOpen && this.sim.isCreative()) {
+        this.sim.toggleFlying();
+        this.updateModeButtonsDOM();
+        this.updateTopHudDOM();
         return;
       }
 
@@ -142,7 +158,17 @@ class BlockGameApp {
           if (hits > 0) this.sfx.playHitMonster();
           else this.sfx.playSwing();
         }
+      } else if (e.button === 1 && this.sim.isCreative()) {
+        // Creative Pick-Block (middle mouse button)
+        e.preventDefault();
+        const { wx, wy } = this.getMouseWorldCoords();
+        const bId = this.sim.world.getBlock(Math.floor(wx), Math.floor(wy));
+        if (bId > 0 && ITEMS[bId]) {
+          this.sim.giveCreativeItem(bId, ITEMS[bId].maxStack);
+          this.renderHotbarDOM();
+        }
       } else if (e.button === 2) {
+        this.mouseRightDown = true;
         this.mouseRightJustPressed = true;
       }
     });
@@ -151,6 +177,8 @@ class BlockGameApp {
       if (e.button === 0) {
         this.mouseLeftDown = false;
         this.sim.mining = null;
+      } else if (e.button === 2) {
+        this.mouseRightDown = false;
       }
     });
 
@@ -158,6 +186,28 @@ class BlockGameApp {
   }
 
   private bindHudButtons(): void {
+    document.getElementById('btn-mode')?.addEventListener('click', () => {
+      this.sim.toggleGameMode();
+      this.updateModeButtonsDOM();
+      this.updateTopHudDOM();
+      if (this.inventoryOpen) this.renderInventoryModalDOM();
+    });
+    document.getElementById('btn-fly')?.addEventListener('click', () => {
+      this.sim.toggleFlying();
+      this.updateModeButtonsDOM();
+      this.updateTopHudDOM();
+    });
+    document.getElementById('trash-slot')?.addEventListener('mousedown', (e) => {
+      e.stopPropagation();
+      if (this.cursorSlot.itemId > 0) {
+        Inventory.clearSlot(this.cursorSlot);
+        document.getElementById('cursor-floating')!.style.display = 'none';
+      } else if (e.button === 2 && this.sim.isCreative()) {
+        Inventory.clearSlot(this.sim.player.inventory.getSelectedSlot());
+      }
+      this.renderInventoryModalDOM();
+      this.renderHotbarDOM();
+    });
     document.getElementById('btn-inventory')?.addEventListener('click', () => {
       this.toggleInventoryModal();
     });
@@ -198,6 +248,7 @@ class BlockGameApp {
         const res = this.sim.loadSave(txt);
         if (res.ok) {
           this.saveToLocalStorage();
+          this.updateModeButtonsDOM();
           this.renderHotbarDOM();
           this.updateTopHudDOM();
         } else {
@@ -284,6 +335,7 @@ class BlockGameApp {
       this.keys.has('Space') || this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const downHeld = this.keys.has('KeyS') || this.keys.has('ArrowDown');
     const dropDown = downHeld && jumpHeld;
+    const shiftHeld = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
 
     const prevHp = this.sim.player.hp;
     const prevDropsCount = this.sim.drops.length;
@@ -294,6 +346,9 @@ class BlockGameApp {
       jumpPressed: this.jumpJustPressed,
       jumpHeld,
       dropDown,
+      flyUp: jumpHeld,
+      flyDown: downHeld,
+      flySprint: shiftHeld && !this.mouseLeftDown,
     });
     this.jumpJustPressed = false;
 
@@ -316,15 +371,18 @@ class BlockGameApp {
       }
     }
 
-    if (!this.inventoryOpen && this.mouseRightJustPressed) {
+    if (!this.inventoryOpen && (this.mouseRightJustPressed || this.mouseRightDown)) {
+      const isFirstClick = this.mouseRightJustPressed;
       this.mouseRightJustPressed = false;
       const forcePlace = this.keys.has('ControlLeft') || this.keys.has('ControlRight');
       const prevContainer = this.sim.openContainer;
-      const acted = this.sim.interactOrPlace(wx, wy, forcePlace);
+      // Only trigger door/bed/container/food on initial right-click; holding right-click smoothly places blocks/walls
+      const acted = this.sim.interactOrPlace(wx, wy, forcePlace, isFirstClick);
       if (acted) {
         this.sfx.playBlockPlace();
         this.renderHotbarDOM();
         if (this.sim.openContainer && this.sim.openContainer !== prevContainer) {
+          this.mouseRightDown = false;
           this.toggleInventoryModal(true);
         }
       }
@@ -346,12 +404,38 @@ class BlockGameApp {
     }
   }
 
+  private updateModeButtonsDOM(): void {
+    const modeBtn = document.getElementById('btn-mode');
+    const flyBtn = document.getElementById('btn-fly');
+    const hint = document.getElementById('controls-hint');
+    const isCreative = this.sim.isCreative();
+
+    if (modeBtn) {
+      modeBtn.textContent = isCreative ? '✨ 模式: 創造 (C)' : '🛠️ 模式: 生存 (C)';
+      modeBtn.classList.toggle('creative-active', isCreative);
+    }
+    if (flyBtn) {
+      flyBtn.style.display = isCreative ? 'inline-block' : 'none';
+      flyBtn.textContent = this.sim.player.flying ? '🕊️ 飛行: 開 (F)' : '🚶 飛行: 關 (F)';
+    }
+    if (hint) {
+      hint.textContent = isCreative
+        ? '創造操作: W/A/S/D 自由飛行(Shift加速, F切換飛行), 左鍵 遠距秒挖, 右鍵按住 無限連放, 中鍵 吸取方塊, E 全物品庫'
+        : '生存操作: A/D 移動, Space 跳躍, C 切換創造模式, 左鍵 挖掘/揮劍, 右鍵 放置/互動/進食, Shift+左鍵 拆背景牆, E 背包合成';
+    }
+  }
+
   private updateTopHudDOM(): void {
     const p = this.sim.player;
+    const isCreative = this.sim.isCreative();
     document.getElementById('hp-fill')!.style.width = `${(p.hp / p.maxHp) * 100}%`;
-    document.getElementById('hp-text')!.textContent = `${Math.ceil(p.hp)} / ${p.maxHp}`;
+    document.getElementById('hp-text')!.textContent = isCreative
+      ? '∞ 無敵'
+      : `${Math.ceil(p.hp)} / ${p.maxHp}`;
     document.getElementById('hunger-fill')!.style.width = `${(p.hunger / p.maxHunger) * 100}%`;
-    document.getElementById('hunger-text')!.textContent = `${Math.ceil(p.hunger)} / ${p.maxHunger}`;
+    document.getElementById('hunger-text')!.textContent = isCreative
+      ? '∞ 無限'
+      : `${Math.ceil(p.hunger)} / ${p.maxHunger}`;
 
     const hour = LightingEngine.getHourOfDay(this.sim.worldTime);
     const hh = String(Math.floor(hour)).padStart(2, '0');
@@ -366,9 +450,10 @@ class BlockGameApp {
       snow: '極地雪原',
     };
     const biomeName = biomeMap[this.sim.info.biomes[px]] ?? '未知';
+    const modeTag = isCreative ? (p.flying ? '✨ 創造(飛行中)' : '✨ 創造(步行)') : '🛠️ 生存';
 
     document.getElementById('meta-info')!.textContent =
-      `時間: ${hh}:${mm} (${isDay ? '☀️ 白天' : '🌙 黑夜'}) | 座標: (${px}, ${py}) | 生態: ${biomeName} | 怪物: ${this.sim.monsters.length}`;
+      `[${modeTag}] 時間: ${hh}:${mm} (${isDay ? '☀️ 白天' : '🌙 黑夜'}) | 座標: (${px}, ${py}) | 生態: ${biomeName} | 怪物: ${this.sim.monsters.length}`;
 
     const banner = document.getElementById('status-banner')!;
     if (p.statusTimer > 0 && p.statusMessage) {
@@ -534,16 +619,88 @@ class BlockGameApp {
     // 4. Open Furnace or Chest Section
     this.renderContainerSectionDOM();
 
-    // 5. Crafting Recipes List
+    // 5. Right Panel: Creative Item Catalog (when Creative) OR Crafting Recipes List
     const px = this.sim.player.body.x;
     const py = this.sim.player.body.y - 0.8;
     const nearWorkbench = CraftingService.isNearWorkbench(this.sim.world, px, py);
+    const isCreative = this.sim.isCreative();
+
+    const tabsEl = document.getElementById('right-panel-tabs')!;
+    const catalogEl = document.getElementById('creative-catalog')!;
+    const listEl = document.getElementById('recipe-list')!;
+
+    if (isCreative) {
+      tabsEl.style.display = 'flex';
+      tabsEl.innerHTML = '';
+      const tabs: { id: 'all' | 'blocks' | 'tools' | 'gear' | 'craft'; label: string }[] = [
+        { id: 'all', label: '✨ 全部物品' },
+        { id: 'blocks', label: '🧱 方塊/牆壁/家具' },
+        { id: 'tools', label: '⚔️ 工具/武器' },
+        { id: 'gear', label: '🛡️ 護甲/食物/材料' },
+        { id: 'craft', label: '⚒️ 合成表' },
+      ];
+      for (const t of tabs) {
+        const b = document.createElement('button');
+        b.className = `tab-btn${this.creativeTab === t.id ? ' active' : ''}`;
+        b.textContent = t.label;
+        b.addEventListener('click', () => {
+          this.creativeTab = t.id;
+          this.renderInventoryModalDOM();
+        });
+        tabsEl.appendChild(b);
+      }
+
+      if (this.creativeTab !== 'craft') {
+        document.getElementById('craft-station-title')!.textContent =
+          '✨ 創造物品百寶箱 (左鍵領取整組，右鍵領取 1 個)';
+        catalogEl.style.display = 'grid';
+        listEl.style.display = 'none';
+        catalogEl.innerHTML = '';
+
+        const allItems = Object.values(ITEMS).filter((it) => {
+          if (this.creativeTab === 'blocks') {
+            return it.placeBlockId !== undefined || it.placeWallId !== undefined;
+          }
+          if (this.creativeTab === 'tools') {
+            return it.toolType !== undefined;
+          }
+          if (this.creativeTab === 'gear') {
+            return (
+              it.placeBlockId === undefined &&
+              it.placeWallId === undefined &&
+              it.toolType === undefined
+            );
+          }
+          return true;
+        });
+
+        for (const item of allItems) {
+          const fakeSlot: InventorySlot = {
+            itemId: item.id,
+            count: item.maxStack,
+          };
+          const el = this.createSlotElement(fakeSlot, null, false, (e) => {
+            const giveQty = e.button === 2 ? 1 : item.maxStack;
+            this.sim.giveCreativeItem(item.id, giveQty);
+            this.sfx.playCraft();
+            this.renderInventoryModalDOM();
+            this.renderHotbarDOM();
+          });
+          catalogEl.appendChild(el);
+        }
+        return;
+      }
+    } else {
+      tabsEl.style.display = 'none';
+    }
+
+    catalogEl.style.display = 'none';
+    listEl.style.display = 'flex';
     document.getElementById('craft-station-title')!.textContent = nearWorkbench
       ? '⚒️ 合成配方 (已鄰近工作台：解鎖全配方)'
       : '⚒️ 合成配方 (徒手合成 — 靠近工作台解鎖更多)';
 
     const recipes = CraftingService.getAvailableRecipes(this.sim.world, px, py);
-    const listEl = document.getElementById('recipe-list')!;
     listEl.innerHTML = '';
 
     for (const r of recipes) {

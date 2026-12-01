@@ -100,6 +100,46 @@
     .btn:hover {
       background: #35435c;
     }
+    .btn.creative-active {
+      background: linear-gradient(135deg, #6b3fa0, #9c4dcc);
+      border-color: #e0b3ff;
+      color: #ffffff;
+      box-shadow: 0 0 12px rgba(180, 105, 255, 0.55);
+    }
+    .tab-bar {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+    .tab-btn {
+      background: rgba(32, 41, 58, 0.85);
+      color: #b8c4d4;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: #3b4e6e;
+      color: #ffd747;
+      border-color: #ffd747;
+    }
+    .creative-grid {
+      display: grid;
+      grid-template-columns: repeat(7, 48px);
+      gap: 6px;
+      max-height: 310px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+    .trash-slot {
+      border-color: rgba(255, 92, 92, 0.55) !important;
+      background: rgba(80, 24, 24, 0.65) !important;
+      font-size: 18px;
+    }
 
     /* Hotbar at bottom */
     #hotbar-container {
@@ -301,11 +341,13 @@
         <span id="hunger-text">100 / 100</span>
       </div>
       <div id="meta-info" class="meta-line">時間: 08:00 (白天) | 座標: (600, 90) | 生態: 森林</div>
-      <div class="meta-line">操作: A/D 移動, Space 跳躍, 左鍵 挖掘/揮劍, 右鍵 放置/互動/進食, Shift+左鍵 拆背景牆, E 背包合成</div>
+      <div id="controls-hint" class="meta-line">操作: A/D 移動, Space 跳躍, C 切換創造模式, 左鍵 挖掘/揮劍, 右鍵 放置/互動, E 背包/物品庫</div>
     </div>
 
     <div class="hud-card control-btns">
-      <button id="btn-inventory" class="btn">🎒 背包/合成 (E)</button>
+      <button id="btn-mode" class="btn">🛠️ 模式: 生存 (C)</button>
+      <button id="btn-fly" class="btn" style="display: none;">🕊️ 飛行: 開 (F)</button>
+      <button id="btn-inventory" class="btn">🎒 背包/物品庫 (E)</button>
       <button id="btn-time" class="btn">🕒 切換日夜</button>
       <button id="btn-save" class="btn">💾 立即存檔</button>
       <button id="btn-export" class="btn">📤 匯出存檔 JSON</button>
@@ -328,6 +370,10 @@
       <div class="armor-row">
         <span style="font-size: 12px; color: #b8c4d4;">護甲欄 (<span id="armor-pct">0%</span> 減傷):</span>
         <div id="armor-slots" style="display: flex; gap: 6px;"></div>
+        <div id="trash-container" style="margin-left: auto; display: flex; align-items: center; gap: 6px;">
+          <span style="font-size: 11px; color: #ff9999;">丟棄:</span>
+          <div id="trash-slot" class="slot trash-slot" title="點擊丟棄游標上的物品 (創造模式下右鍵可清空整格快捷欄)">🗑️</div>
+        </div>
       </div>
       <div style="font-size: 12px; color: #9aa8bc; margin-bottom: 4px;">主背包 (27 格)</div>
       <div id="main-inv-grid" class="grid-9"></div>
@@ -342,6 +388,8 @@
         <span id="craft-station-title">⚒️ 合成配方 (徒手合成)</span>
         <button id="btn-close-inv" class="btn">✖ 關閉 (E)</button>
       </div>
+      <div id="right-panel-tabs" class="tab-bar" style="display: none;"></div>
+      <div id="creative-catalog" class="creative-grid" style="display: none;"></div>
       <div id="recipe-list" class="recipe-list"></div>
     </div>
   </div>

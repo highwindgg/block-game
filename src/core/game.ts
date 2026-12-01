@@ -12,11 +12,12 @@ import { LightingEngine } from './lighting';
 import { PhysicsBody, PhysicsEngine, PhysicsInput } from './physics';
 import { BLOCKS, BLOCK_IDS, ITEMS, ITEM_IDS, WALLS, WALL_IDS } from './registry';
 import { PRNG } from './rng';
-import { SAVE_VERSION, SaveService, SerializedSaveData } from './save';
+import { GameMode, SAVE_VERSION, SaveService, SerializedSaveData } from './save';
 import { ChestData, FurnaceData } from './types';
 import { DEFAULT_WORLD_HEIGHT, DEFAULT_WORLD_WIDTH, WorldGrid } from './world';
 
 export const MAX_INTERACT_RANGE = 5.0;
+export const CREATIVE_INTERACT_RANGE = 14.0;
 export const PICKUP_MAGNET_RANGE = 2.2;
 export const PICKUP_COLLECT_RANGE = 0.65;
 
@@ -42,6 +43,8 @@ export class GameSimulation {
 
   public player: {
     body: PhysicsBody;
+    gameMode: GameMode;
+    flying: boolean;
     hp: number;
     maxHp: number;
     hunger: number;
@@ -99,6 +102,8 @@ export class GameSimulation {
 
     this.player = {
       body: PhysicsEngine.createPlayerBody(this.info.spawnX, this.info.spawnY),
+      gameMode: 'survival',
+      flying: false,
       hp: 100,
       maxHp: 100,
       hunger: 100,
@@ -113,7 +118,7 @@ export class GameSimulation {
       bedPoint: null,
       dead: false,
       respawnTimer: 0,
-      statusMessage: '歡迎來到方塊世界！左鍵挖掘/攻擊，右鍵放置/互動，E 開啟背包合成。',
+      statusMessage: '歡迎來到方塊世界！按 C 可切換創造模式，E 開啟背包與物品庫。',
       statusTimer: 6.0,
     };
 
@@ -140,11 +145,78 @@ export class GameSimulation {
     );
   }
 
+  public isCreative(): boolean {
+    return this.player.gameMode === 'creative';
+  }
+
+  public setGameMode(mode: GameMode): void {
+    this.player.gameMode = mode;
+    this.player.body.peakY = this.player.body.y;
+    this.mining = null;
+
+    if (mode === 'creative') {
+      this.player.dead = false;
+      this.player.hp = this.player.maxHp;
+      this.player.hunger = this.player.maxHunger;
+      this.player.flying = true;
+      this.player.body.vy = 0;
+      this.setStatus(
+        '✨ 已開啟【創造模式】：自由飛行(F切換)、無敵、超遠秒挖、無限方塊，按 E 開啟全物品百寶箱！',
+        4.5
+      );
+    } else {
+      this.player.flying = false;
+      this.setStatus('🛠️ 已切換回【生存模式】：恢復重力、體力消耗與正常挖掘規則。', 3.5);
+    }
+  }
+
+  public toggleGameMode(): GameMode {
+    const next: GameMode = this.isCreative() ? 'survival' : 'creative';
+    this.setGameMode(next);
+    return next;
+  }
+
+  public toggleFlying(): boolean {
+    if (!this.isCreative()) {
+      this.player.flying = false;
+      return false;
+    }
+    this.player.flying = !this.player.flying;
+    this.player.body.peakY = this.player.body.y;
+    this.player.body.vy = 0;
+    this.setStatus(
+      this.player.flying ? '🕊️ 創造飛行：已開啟（W/S 上下飛行）' : '🚶 創造飛行：已關閉（恢復步行重力）',
+      2.2
+    );
+    return this.player.flying;
+  }
+
+  public giveCreativeItem(itemId: number, count?: number): boolean {
+    const def = ITEMS[itemId];
+    if (!def) return false;
+    const qty = count !== undefined ? Math.max(1, Math.min(def.maxStack, count)) : def.maxStack;
+    const leftover = this.player.inventory.addItem(itemId, qty, def.maxDurability);
+    if (leftover > 0) {
+      // If all 36 slots are full, place directly into currently selected hotbar slot
+      const target = this.player.inventory.getSelectedSlot();
+      target.itemId = itemId;
+      target.count = qty;
+      if (def.maxDurability !== undefined) {
+        target.durability = def.maxDurability;
+      } else {
+        delete target.durability;
+      }
+    }
+    this.setStatus(`已取得 ${def.name} ×${qty}`, 1.8);
+    return true;
+  }
+
   public isWithinInteractRange(tx: number, ty: number): boolean {
     const px = this.player.body.x;
     const py = this.player.body.y - this.player.body.height * 0.5;
     const dist = Math.hypot(tx + 0.5 - px, ty + 0.5 - py);
-    return dist <= MAX_INTERACT_RANGE;
+    const maxRange = this.isCreative() ? CREATIVE_INTERACT_RANGE : MAX_INTERACT_RANGE;
+    return dist <= maxRange;
   }
 
   private markTileModified(tx: number, ty: number): void {
@@ -188,16 +260,26 @@ export class GameSimulation {
     this.player.swingTimer = Math.max(0, this.player.swingTimer - dt);
 
     // 2. Step Player Physics
-    const stepRes = PhysicsEngine.stepBody(this.world, this.player.body, input, dt);
-    if (stepRes.fallDamage > 0) {
-      this.damagePlayer(stepRes.fallDamage, 0, '高處墜落');
+    const effectiveInput: PhysicsInput = {
+      ...input,
+      flying: this.isCreative() && this.player.flying,
+    };
+    const stepRes = PhysicsEngine.stepBody(this.world, this.player.body, effectiveInput, dt);
+
+    if (this.isCreative()) {
+      this.player.hp = this.player.maxHp;
+      this.player.hunger = this.player.maxHunger;
+    } else {
+      if (stepRes.fallDamage > 0) {
+        this.damagePlayer(stepRes.fallDamage, 0, '高處墜落');
+      }
+
+      // Contact damage check (Magma below feet or Cactus overlap)
+      this.checkEnvironmentHazards(dt);
+
+      // 3. Hunger, Natural Regeneration & Starvation
+      this.tickSurvivalStats(dt, input.moveLeft || input.moveRight);
     }
-
-    // Contact damage check (Magma below feet or Cactus overlap)
-    this.checkEnvironmentHazards(dt);
-
-    // 3. Hunger, Natural Regeneration & Starvation
-    this.tickSurvivalStats(dt, input.moveLeft || input.moveRight);
 
     // 4. Tick all active Furnaces
     for (const [idx, te] of this.world.tileEntities.entries()) {
@@ -287,6 +369,7 @@ export class GameSimulation {
         this.mining = null;
         return false;
       }
+      const wallReqTime = this.isCreative() ? 0.04 : 0.35;
       if (
         !this.mining ||
         this.mining.targetX !== xi ||
@@ -298,7 +381,7 @@ export class GameSimulation {
           targetY: yi,
           isWall: true,
           progress: 0,
-          requiredTime: 0.35,
+          requiredTime: wallReqTime,
           insufficientTier: false,
         };
       }
@@ -307,7 +390,7 @@ export class GameSimulation {
         const wallDef = WALLS[wallId];
         this.world.setWall(xi, yi, WALL_IDS.NONE);
         this.markTileModified(xi, yi);
-        if (wallDef && wallDef.dropItemId > 0) {
+        if (!this.isCreative() && wallDef && wallDef.dropItemId > 0) {
           this.spawnItemDrop(xi + 0.5, yi + 0.5, wallDef.dropItemId, 1);
         }
         this.checkUnsupportedAttachments(xi, yi);
@@ -322,6 +405,32 @@ export class GameSimulation {
     const blockDef = BLOCKS[blockId];
     if (!blockDef || blockId === BLOCK_IDS.AIR || !Number.isFinite(blockDef.hardness)) {
       this.mining = null;
+      return false;
+    }
+
+    if (this.isCreative()) {
+      const creativeReqTime = 0.04;
+      if (
+        !this.mining ||
+        this.mining.targetX !== xi ||
+        this.mining.targetY !== yi ||
+        this.mining.isWall
+      ) {
+        this.mining = {
+          targetX: xi,
+          targetY: yi,
+          isWall: false,
+          progress: 0,
+          requiredTime: creativeReqTime,
+          insufficientTier: false,
+        };
+      }
+      this.mining.progress += dt;
+      if (this.mining.progress >= this.mining.requiredTime) {
+        this.breakBlockAt(xi, yi, false);
+        this.mining = null;
+        return true;
+      }
       return false;
     }
 
@@ -432,7 +541,7 @@ export class GameSimulation {
    * Right-click interaction or block/wall placement at (tx, ty).
    * Returns true if an action or placement succeeded.
    */
-  public interactOrPlace(tx: number, ty: number, forcePlace = false): boolean {
+  public interactOrPlace(tx: number, ty: number, forcePlace = false, allowFurnitureInteract = true): boolean {
     if (this.player.dead) return false;
     const xi = Math.floor(tx);
     const yi = Math.floor(ty);
@@ -442,7 +551,7 @@ export class GameSimulation {
     const heldDef = ITEMS[heldSlot.itemId];
 
     // 1. Eating food item in hand works regardless of cursor distance
-    if (heldDef?.foodHunger && !forcePlace) {
+    if (allowFurnitureInteract && !this.isCreative() && heldDef?.foodHunger && !forcePlace) {
       if (this.player.hunger < this.player.maxHunger || this.player.hp < this.player.maxHp) {
         this.player.hunger = Math.min(
           this.player.maxHunger,
@@ -462,7 +571,7 @@ export class GameSimulation {
     const targetBlockId = this.world.getBlock(xi, yi);
 
     // 2. Furniture interaction if clicking an existing furniture tile
-    if (!forcePlace && targetBlockId !== BLOCK_IDS.AIR) {
+    if (allowFurnitureInteract && !forcePlace && targetBlockId !== BLOCK_IDS.AIR) {
       if (targetBlockId === BLOCK_IDS.WOOD_DOOR_CLOSED) {
         this.world.setBlock(xi, yi, BLOCK_IDS.WOOD_DOOR_OPEN);
         this.markTileModified(xi, yi);
@@ -510,7 +619,9 @@ export class GameSimulation {
       if (this.world.getWall(xi, yi) !== WALL_IDS.NONE) return false;
       this.world.setWall(xi, yi, heldDef.placeWallId);
       this.markTileModified(xi, yi);
-      this.player.inventory.removeItem(heldSlot.itemId, 1);
+      if (!this.isCreative()) {
+        this.player.inventory.removeItem(heldSlot.itemId, 1);
+      }
       this.updateLocalLighting(xi, yi, 14);
       return true;
     }
@@ -522,10 +633,10 @@ export class GameSimulation {
       const placeDef = BLOCKS[heldDef.placeBlockId];
       if (!placeDef) return false;
 
-      // Structural anchor check
+      // Structural anchor check (Creative mode allows mid-air placement for non-attached blocks)
       if (placeDef.attached) {
         if (!this.world.hasSupportForAttachment(xi, yi)) return false;
-      } else {
+      } else if (!this.isCreative()) {
         if (!this.world.hasPlacementAnchor(xi, yi)) return false;
       }
 
@@ -547,7 +658,9 @@ export class GameSimulation {
         this.world.setTileEntity(xi, yi, chest);
       }
 
-      this.player.inventory.removeItem(heldSlot.itemId, 1);
+      if (!this.isCreative()) {
+        this.player.inventory.removeItem(heldSlot.itemId, 1);
+      }
 
       // If placing a gravity block like sand above air, immediately let it settle
       if (placeDef.gravity) {
@@ -577,7 +690,7 @@ export class GameSimulation {
 
     // Ranged Bow Attack
     if (heldDef?.toolType === 'bow') {
-      if (!this.player.inventory.removeItem(ITEM_IDS.ARROW, 1)) {
+      if (!this.isCreative() && !this.player.inventory.removeItem(ITEM_IDS.ARROW, 1)) {
         this.setStatus('沒有箭矢了！可在工作台用木棒與鵝卵石合成箭矢。', 2.0);
         return 0;
       }
@@ -592,21 +705,23 @@ export class GameSimulation {
         y: py,
         vx: (dx / norm) * speed,
         vy: (dy / norm) * speed,
-        damage: heldDef.damage ?? 16,
+        damage: this.isCreative() ? Math.max(40, heldDef.damage ?? 16) : heldDef.damage ?? 16,
         ttl: 3.5,
       });
-      this.player.inventory.damageToolInSlot(this.player.inventory.selectedHotbarIndex, 1);
-      this.player.attackCooldown = 0.45;
+      if (!this.isCreative()) {
+        this.player.inventory.damageToolInSlot(this.player.inventory.selectedHotbarIndex, 1);
+      }
+      this.player.attackCooldown = this.isCreative() ? 0.2 : 0.45;
       this.player.swingTimer = 0.25;
       return 1;
     }
 
     // Melee Swing (Sword / Tool / Fist)
-    const damage = heldDef?.damage ?? 3;
-    this.player.attackCooldown = 0.35;
+    const damage = this.isCreative() ? Math.max(60, heldDef?.damage ?? 60) : heldDef?.damage ?? 3;
+    this.player.attackCooldown = this.isCreative() ? 0.2 : 0.35;
     this.player.swingTimer = 0.3;
 
-    const reachX = 2.2;
+    const reachX = this.isCreative() ? 3.2 : 2.2;
     const reachY = 1.6;
     const attackBox = {
       x: px + this.player.facing * (reachX * 0.5),
@@ -624,7 +739,7 @@ export class GameSimulation {
       }
     }
 
-    if (hits > 0 && heldDef?.maxDurability !== undefined) {
+    if (hits > 0 && !this.isCreative() && heldDef?.maxDurability !== undefined) {
       this.player.inventory.damageToolInSlot(this.player.inventory.selectedHotbarIndex, 1);
     }
 
@@ -651,7 +766,7 @@ export class GameSimulation {
   }
 
   public damagePlayer(rawDamage: number, knockbackDir: -1 | 0 | 1, reason = '怪物攻擊'): boolean {
-    if (this.player.dead || this.player.iframeTimer > 0 || rawDamage <= 0) {
+    if (this.isCreative() || this.player.dead || this.player.iframeTimer > 0 || rawDamage <= 0) {
       return false;
     }
 
@@ -1049,6 +1164,8 @@ export class GameSimulation {
         vy: this.player.body.vy,
         hp: this.player.hp,
         hunger: this.player.hunger,
+        gameMode: this.player.gameMode,
+        flying: this.player.flying,
         spawnPoint: { ...this.player.spawnPoint },
         bedPoint: this.player.bedPoint ? { ...this.player.bedPoint } : null,
         selectedHotbarIndex: this.player.inventory.selectedHotbarIndex,
@@ -1105,6 +1222,9 @@ export class GameSimulation {
     this.player.body.peakY = data.player.y;
     this.player.hp = data.player.hp;
     this.player.hunger = data.player.hunger;
+    this.player.gameMode = data.player.gameMode ?? 'survival';
+    this.player.flying =
+      this.player.gameMode === 'creative' ? (data.player.flying ?? true) : false;
     this.player.spawnPoint = { ...data.player.spawnPoint };
     this.player.bedPoint = data.player.bedPoint ? { ...data.player.bedPoint } : null;
     this.player.inventory.selectedHotbarIndex = data.player.selectedHotbarIndex;
